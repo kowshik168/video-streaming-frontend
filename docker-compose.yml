@@ -1,0 +1,49 @@
+version: "3.9"
+
+networks:
+  app:
+    external: true
+    name: video-app-network
+
+services:
+  # # Production: build image and run with npm start
+  # web:
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile
+  #   container_name: video-management-frontend
+  #   ports:
+  #     - "3001:3001"
+  #   environment:
+  #     NODE_ENV: production
+  #     PORT: 3001
+  #   restart: unless-stopped
+  #   volumes:
+  #     - next_cache:/app/.next/cache
+
+  # Development: mount source, run dev server — no rebuild on code changes
+  dev:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: video-management-frontend-dev
+    ports:
+      - "3001:3001"
+    networks:
+      - app
+    environment:
+      NODE_ENV: development
+      PORT: 3001
+      NEXT_TELEMETRY_DISABLED: 1
+      # Browser calls the API; use host-accessible URL (backend port exposed on host)
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3000}
+    volumes:
+      - .:/app
+      - dev_node_modules:/app/node_modules
+      - dev_next_cache:/app/.next/cache
+    command: npm run dev
+
+volumes:
+  next_cache:      # production Next.js build cache
+  dev_node_modules: # dev: avoid overwriting container node_modules
+  dev_next_cache:   # dev: persistent Next.js cache
