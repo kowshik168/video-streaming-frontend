@@ -2,52 +2,79 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, Video, User } from "lucide-react";
+import { Home, FolderOpen, User, Film, LogOut } from "lucide-react";
+import ProtectedRoute from "@/components/ProtectedRoute";
 
 export default function UserLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
 
   const menu = [
     { name: "Dashboard", icon: Home, href: "/user/dashboard" },
-    { name: "Videos", icon: Video, href: "/user/videos" },
+    { name: "Topics", icon: FolderOpen, href: "/user/videos" },
     { name: "Profile", icon: User, href: "/user/profile" },
   ];
 
   return (
-    <div className="flex min-h-screen bg-gradient-to-br from-gray-900 to-gray-800 text-white">
-      {/* SIDEBAR */}
-      <aside className="w-64 bg-gray-900 border-r border-gray-700 fixed h-full p-6">
-        <h1 className="text-2xl font-bold mb-8 bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent">
-          🎓 User Panel
-        </h1>
-
-        <nav className="flex flex-col gap-3">
-          {menu.map((item) => {
-            const Icon = item.icon;
-            const active = pathname === item.href;
-
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`flex items-center gap-3 px-3 py-2 rounded-xl transition font-medium
-                  ${
+    <ProtectedRoute>
+      <div className="flex min-h-screen bg-[#0a0a0f] text-white font-[var(--font-geist-sans)]">
+        {/* Sidebar */}
+        <aside className="w-64 flex-shrink-0 border-r border-white/10 bg-black/20 flex flex-col">
+          <Link
+            href="/"
+            className="flex items-center gap-2 p-5 border-b border-white/10 hover:bg-white/5 transition-colors"
+          >
+            <div className="p-1.5 rounded-lg bg-violet-600/20 border border-violet-500/30">
+              <Film className="w-5 h-5 text-violet-400" />
+            </div>
+            <span className="font-semibold tracking-tight">Video Stream</span>
+          </Link>
+          <span className="px-5 py-2 text-xs font-medium text-white/40 uppercase tracking-wider">
+            User
+          </span>
+          <nav className="flex flex-col gap-1 p-3">
+            {menu.map((item) => {
+              const Icon = item.icon;
+              const active = pathname === item.href;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
                     active
-                      ? "bg-indigo-600 text-white shadow-lg shadow-indigo-800/40"
-                      : "text-gray-300 hover:bg-gray-800 hover:text-white"
-                  }
-                `}
-              >
-                <Icon size={20} />
-                {item.name}
-              </Link>
-            );
-          })}
-        </nav>
-      </aside>
+                      ? "bg-violet-600/20 text-violet-300 border border-violet-500/30"
+                      : "text-white/70 hover:bg-white/5 hover:text-white border border-transparent"
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                  {item.name}
+                </Link>
+              );
+            })}
+          </nav>
+          <div className="mt-auto p-3 border-t border-white/10">
+            <Link
+              href="/login"
+              className="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-white/60 hover:bg-white/5 hover:text-white transition-colors"
+            >
+              <LogOut className="w-5 h-5" />
+              Sign out
+            </Link>
+          </div>
+        </aside>
 
-      {/* MAIN CONTENT */}
-      <main className="ml-64 flex-1 p-6">{children}</main>
-    </div>
+        {/* Main */}
+        <main className="flex-1 min-w-0 overflow-auto">
+          <div
+            className="min-h-full opacity-[0.02] pointer-events-none fixed inset-0 left-64"
+            style={{
+              backgroundImage: `linear-gradient(rgba(255,255,255,.06) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255,255,255,.06) 1px, transparent 1px)`,
+              backgroundSize: "64px 64px",
+            }}
+          />
+          <div className="relative z-10 p-6">{children}</div>
+        </main>
+      </div>
+    </ProtectedRoute>
   );
 }
