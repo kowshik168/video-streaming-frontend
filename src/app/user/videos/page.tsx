@@ -3,8 +3,16 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
-import { PlayCircle, Tag, User, ChevronLeft, FolderOpen, Loader2 } from "lucide-react";
-import { fetchTopics, fetchVideosByTopic, type Topic as ApiTopic, type VideoFromApi } from "@/lib/api";
+import { PlayCircle, Tag, User, ChevronLeft, FolderOpen, Loader2, Search } from "lucide-react";
+import {
+  fetchTopics,
+  fetchVideosByTopic,
+  fetchAiProcessingStatus,
+  searchLectures,
+  type Topic as ApiTopic,
+  type VideoFromApi,
+  type SearchLectureResult,
+} from "@/lib/api";
 
 type Video = {
   id: string;
@@ -12,6 +20,7 @@ type Video = {
   uploader: string;
   time: string;
   thumbnail: string;
+  aiStatus: "queued" | "processing" | "completed" | "failed" | "not_started";
 };
 
 type Topic = {
@@ -40,6 +49,7 @@ function mapApiVideoToVideo(v: VideoFromApi): Video {
     uploader: "Admin",
     time: formatTime(v.created_at),
     thumbnail: "",
+    aiStatus: "not_started",
   };
 }
 
@@ -50,6 +60,10 @@ export default function UserTopicsPage() {
   const [selectedTopic, setSelectedTopic] = useState<Topic | null>(null);
   const [topicVideos, setTopicVideos] = useState<Video[]>([]);
   const [videosLoading, setVideosLoading] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchResults, setSearchResults] = useState<SearchLectureResult[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchTopics()
@@ -73,15 +87,108 @@ export default function UserTopicsPage() {
     }
     setVideosLoading(true);
     fetchVideosByTopic(selectedTopic.id)
-      .then((data) => setTopicVideos(data.map(mapApiVideoToVideo)))
+      .then(async (data) => {
+        const base = data.map(mapApiVideoToVideo);
+        const withStatus = await Promise.all(
+          base.map(async (video) => {
+            try {
+              const status = await fetchAiProcessingStatus(video.id);
+              return { ...video, aiStatus: status.status };
+            } catch {
+              return video;
+            }
+          }),
+        );
+        setTopicVideos(withStatus);
+      })
       .catch(() => setTopicVideos([]))
       .finally(() => setVideosLoading(false));
   }, [selectedTopic?.id]);
 
   const videos = topicVideos;
 
+  const formatTimestamp = (seconds: number): string => {
+    const safe = Math.max(0, Math.floor(seconds));
+    const mins = Math.floor(safe / 60);
+    const secs = safe % 60;
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+  };
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchResults([]);
+      setSearchError(null);
+      return;
+    }
+    setSearchLoading(true);
+    setSearchError(null);
+    try {
+      const results = await searchLectures(q, { limit: 10, threshold: 0.55 });
+      setSearchResults(results);
+    } catch (err) {
+      setSearchError(err instanceof Error ? err.message : "Search failed");
+      setSearchResults([]);
+    } finally {
+      setSearchLoading(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-6 pb-8">
+      <motion.form
+        onSubmit={handleSearch}
+        initial={{ opacity: 0, y: -8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.3 }}
+        className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 md:p-5"
+      >
+        <div className="flex items-center gap-3">
+          <div className="flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 flex items-center gap-2">
+            <Search className="w-4 h-4 text-white/40" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search across all lecture transcripts..."
+              className="w-full bg-transparent text-sm text-white placeholder:text-white/35 focus:outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            className="px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium transition-colors"
+            disabled={searchLoading}
+          >
+            {searchLoading ? "Searching..." : "Search"}
+          </button>
+        </div>
+
+        {(searchResults.length > 0 || searchError) && (
+          <div className="mt-4 border-t border-white/10 pt-4 space-y-2">
+            {searchError ? (
+              <p className="text-sm text-red-400">{searchError}</p>
+            ) : (
+              searchResults.map((result) => (
+                <Link
+                  key={result.segment_id}
+                  href={`/user/videos/${result.video_id}?t=${Math.floor(result.start_seconds)}`}
+                  className="block rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-3 transition-colors"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm font-medium text-white">{result.video_title}</p>
+                    <span className="text-xs text-violet-300">
+                      {formatTimestamp(result.start_seconds)} - {formatTimestamp(result.end_seconds)}
+                    </span>
+                  </div>
+                  <p className="text-sm text-white/65 mt-1 line-clamp-2">{result.content}</p>
+                </Link>
+              ))
+            )}
+          </div>
+        )}
+      </motion.form>
+
       {/* Header */}
       <motion.div
         initial={{ opacity: 0, y: -8 }}
@@ -239,6 +346,19 @@ export default function UserTopicsPage() {
                         <p className="text-white/50 text-sm mt-1 flex items-center gap-1.5">
                           <User className="w-3.5 h-3.5 flex-shrink-0" />
                           {video.uploader} · {video.time}
+                        </p>
+                        <p className="mt-2">
+                          <span
+                            className={`text-xs px-2 py-1 rounded-full border ${
+                              video.aiStatus === "completed"
+                                ? "text-emerald-300 border-emerald-500/40 bg-emerald-500/10"
+                                : video.aiStatus === "failed"
+                                  ? "text-red-300 border-red-500/40 bg-red-500/10"
+                                  : "text-amber-300 border-amber-500/40 bg-amber-500/10"
+                            }`}
+                          >
+                            AI: {video.aiStatus}
+                          </span>
                         </p>
                       </div>
                     </Link>
