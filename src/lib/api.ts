@@ -369,6 +369,204 @@ export async function removeVideoReaction(
   return res.json();
 }
 
+export interface SearchLectureResult {
+  segment_id: string;
+  video_id: string;
+  video_title: string;
+  start_seconds: number;
+  end_seconds: number;
+  content: string;
+  similarity: number;
+}
+
+export interface TranscriptSegment {
+  id: string;
+  segment_index: number;
+  start_seconds: number;
+  end_seconds: number;
+  content: string;
+}
+
+export interface LectureTranscript {
+  id: string;
+  video_id: string;
+  language?: string | null;
+  duration_seconds?: number | null;
+  full_text: string;
+  segments: TranscriptSegment[];
+}
+
+export interface LectureChapter {
+  id: string;
+  chapter_index: number;
+  title: string;
+  summary: string;
+  start_seconds: number;
+  end_seconds?: number | null;
+}
+
+export interface LectureQuiz {
+  id: string;
+  question: string;
+  options: string[];
+  status: "draft" | "published";
+  explanation?: string | null;
+  created_at?: string;
+  correct_option_index?: number;
+}
+
+export async function searchLectures(
+  query: string,
+  options?: { limit?: number; threshold?: number }
+): Promise<SearchLectureResult[]> {
+  const params = new URLSearchParams({ q: query });
+  if (options?.limit != null) params.set("limit", String(options.limit));
+  if (options?.threshold != null) params.set("threshold", String(options.threshold));
+  const path = API_PREFIX ? `${API_PREFIX}/ai/search` : "ai/search";
+  const res = await fetch(`${API_BASE}/${path}?${params.toString()}`, {
+    method: "GET",
+    headers: getAuthHeaders(),
+    credentials: "include",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error((err as { message?: string }).message || `Failed to search lectures (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchLectureTranscript(videoId: string): Promise<LectureTranscript | null> {
+  const path = API_PREFIX ? `${API_PREFIX}/ai/videos` : "ai/videos";
+  const res = await fetch(`${API_BASE}/${path}/${videoId}/transcript`, {
+    method: "GET",
+    headers: getAuthHeaders(),
+    credentials: "include",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error((err as { message?: string }).message || `Failed to fetch transcript (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchLectureChapters(videoId: string): Promise<LectureChapter[]> {
+  const path = API_PREFIX ? `${API_PREFIX}/ai/videos` : "ai/videos";
+  const res = await fetch(`${API_BASE}/${path}/${videoId}/chapters`, {
+    method: "GET",
+    headers: getAuthHeaders(),
+    credentials: "include",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error((err as { message?: string }).message || `Failed to fetch chapters (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchLectureQuizzes(
+  videoId: string,
+  options?: { publishedOnly?: boolean; status?: "draft" | "published" }
+): Promise<LectureQuiz[]> {
+  const path = API_PREFIX ? `${API_PREFIX}/ai/videos` : "ai/videos";
+  const endpoint = options?.publishedOnly
+    ? `${API_BASE}/${path}/${videoId}/quizzes/published`
+    : `${API_BASE}/${path}/${videoId}/quizzes${options?.status ? `?status=${encodeURIComponent(options.status)}` : ""}`;
+  const res = await fetch(endpoint, {
+    method: "GET",
+    headers: getAuthHeaders(),
+    credentials: "include",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error((err as { message?: string }).message || `Failed to fetch quizzes (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function updateLectureQuizStatus(
+  quizId: string,
+  status: "draft" | "published"
+): Promise<{ id: string; status: "draft" | "published" }> {
+  const path = API_PREFIX ? `${API_PREFIX}/ai/quizzes` : "ai/quizzes";
+  const res = await fetch(`${API_BASE}/${path}/${quizId}/status`, {
+    method: "PATCH",
+    headers: getAuthHeaders(),
+    credentials: "include",
+    body: JSON.stringify({ status }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error((err as { message?: string }).message || `Failed to update quiz status (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function submitLectureQuiz(
+  videoId: string,
+  answers: { quiz_id: string; selected_option_index: number }[]
+): Promise<{
+  total: number;
+  correct: number;
+  score_percent: number;
+  results: Array<{
+    quiz_id: string;
+    question: string;
+    selected_option_index: number;
+    correct_option_index: number;
+    is_correct: boolean;
+    explanation?: string | null;
+  }>;
+}> {
+  const path = API_PREFIX ? `${API_PREFIX}/ai/videos` : "ai/videos";
+  const res = await fetch(`${API_BASE}/${path}/${videoId}/quizzes/submit`, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    credentials: "include",
+    body: JSON.stringify({ answers }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error((err as { message?: string }).message || `Failed to submit quiz (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchAiProcessingStatus(videoId: string): Promise<{
+  video_id: string;
+  status: "queued" | "processing" | "completed" | "failed" | "not_started";
+  error_message?: string | null;
+}> {
+  const path = API_PREFIX ? `${API_PREFIX}/ai/videos` : "ai/videos";
+  const res = await fetch(`${API_BASE}/${path}/${videoId}/status`, {
+    method: "GET",
+    headers: getAuthHeaders(),
+    credentials: "include",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error((err as { message?: string }).message || `Failed to fetch AI status (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function retryAiProcessing(
+  videoId: string,
+  objectName: string
+): Promise<{ message: string; videoId: string }> {
+  const path = API_PREFIX ? `${API_PREFIX}/ai/videos` : "ai/videos";
+  const url = `${API_BASE}/${path}/${videoId}/reprocess?objectName=${encodeURIComponent(objectName)}`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: getAuthHeaders(),
+    credentials: "include",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error((err as { message?: string }).message || `Failed to retry AI processing (${res.status})`);
+  }
+  return res.json();
+}
+
 function commentsPath(): string {
   const path = API_PREFIX ? `${API_PREFIX}/comments` : "comments";
   return `${API_BASE}/${path}`;

@@ -18,9 +18,18 @@ import {
   addComment as addCommentApi,
   setVideoReaction,
   removeVideoReaction,
+  fetchLectureTranscript,
+  fetchLectureChapters,
+  fetchLectureQuizzes,
+  updateLectureQuizStatus,
+  fetchAiProcessingStatus,
+  retryAiProcessing,
   type VideoFromApi,
   type Topic,
   type CommentFromApi,
+  type LectureTranscript,
+  type LectureChapter,
+  type LectureQuiz,
 } from "@/lib/api";
 
 function formatCommentTime(iso: string): string {
@@ -60,6 +69,13 @@ export default function AdminVideoPlayerPage({
   const [likeCount, setLikeCount] = useState(0);
   const [dislikeCount, setDislikeCount] = useState(0);
   const [userReaction, setUserReaction] = useState<"like" | "dislike" | null>(null);
+  const [aiStatus, setAiStatus] = useState<"queued" | "processing" | "completed" | "failed" | "not_started">("not_started");
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [retryingAi, setRetryingAi] = useState(false);
+  const [retryMessage, setRetryMessage] = useState<string | null>(null);
+  const [transcript, setTranscript] = useState<LectureTranscript | null>(null);
+  const [chapters, setChapters] = useState<LectureChapter[]>([]);
+  const [quizzes, setQuizzes] = useState<LectureQuiz[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -96,6 +112,22 @@ export default function AdminVideoPlayerPage({
         if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
+  }, [id]);
+
+  useEffect(() => {
+    if (!id) return;
+    fetchAiProcessingStatus(id)
+      .then((res) => {
+        setAiStatus(res.status);
+        setAiError(res.error_message ?? null);
+      })
+      .catch(() => {
+        setAiStatus("not_started");
+        setAiError(null);
+      });
+    fetchLectureTranscript(id).then(setTranscript).catch(() => setTranscript(null));
+    fetchLectureChapters(id).then(setChapters).catch(() => setChapters([]));
+    fetchLectureQuizzes(id).then(setQuizzes).catch(() => setQuizzes([]));
   }, [id]);
 
   useEffect(() => {
@@ -205,6 +237,35 @@ export default function AdminVideoPlayerPage({
   // Playback uses MinIO: backend returns presigned URL in video.url (object name is in video.video_path)
   const streamUrl = video.url ?? getVideoStreamUrl(video.video_path);
 
+  const formatTimestamp = (seconds: number): string => {
+    const safe = Math.max(0, Math.floor(seconds));
+    const mins = Math.floor(safe / 60);
+    const secs = safe % 60;
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+  };
+
+  const handleToggleQuizStatus = async (quizId: string, current: "draft" | "published") => {
+    const next = current === "draft" ? "published" : "draft";
+    await updateLectureQuizStatus(quizId, next);
+    setQuizzes((prev) => prev.map((q) => (q.id === quizId ? { ...q, status: next } : q)));
+  };
+
+  const handleRetryAi = async () => {
+    if (!id || !video?.video_path) return;
+    setRetryingAi(true);
+    setRetryMessage(null);
+    try {
+      await retryAiProcessing(id, video.video_path);
+      setAiStatus("queued");
+      setAiError(null);
+      setRetryMessage("Retry requested. AI processing queued.");
+    } catch (err) {
+      setRetryMessage(err instanceof Error ? err.message : "Failed to retry AI processing");
+    } finally {
+      setRetryingAi(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-6">
       <Link
@@ -260,7 +321,99 @@ export default function AdminVideoPlayerPage({
               {video.description}
             </p>
           )}
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <p className="text-xs text-white/50">AI processing: {aiStatus || "unknown"}</p>
+            <button
+              type="button"
+              onClick={handleRetryAi}
+              disabled={retryingAi}
+              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-violet-600/30 text-violet-200 hover:bg-violet-600/40 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {retryingAi ? "Retrying..." : "Try again"}
+            </button>
+          </div>
+          {aiError && (
+            <p className="mt-2 text-xs text-red-300">
+              Last AI error: {aiError}
+            </p>
+          )}
+          {retryMessage && (
+            <p className="mt-2 text-xs text-emerald-300">
+              {retryMessage}
+            </p>
+          )}
         </div>
+      </div>
+
+      <div className="rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-sm p-5">
+        <h2 className="text-lg font-semibold text-white mb-4">Chapters</h2>
+        {chapters.length === 0 ? (
+          <p className="text-white/50 text-sm">No AI chapters generated yet.</p>
+        ) : (
+          <div className="space-y-2">
+            {chapters.map((chapter) => (
+              <div key={chapter.id} className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-medium text-white">{chapter.title}</p>
+                  <span className="text-xs text-violet-300">{formatTimestamp(chapter.start_seconds)}</span>
+                </div>
+                <p className="text-sm text-white/65 mt-1">{chapter.summary}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-sm p-5">
+        <h2 className="text-lg font-semibold text-white mb-4">Transcript Preview</h2>
+        {!transcript || transcript.segments.length === 0 ? (
+          <p className="text-white/50 text-sm">Transcript is unavailable.</p>
+        ) : (
+          <div className="space-y-2 max-h-72 overflow-y-auto">
+            {transcript.segments.slice(0, 40).map((segment) => (
+              <p key={segment.id} className="text-sm text-white/75">
+                <span className="text-violet-300 text-xs mr-2">{formatTimestamp(segment.start_seconds)}</span>
+                {segment.content}
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-sm p-5">
+        <h2 className="text-lg font-semibold text-white mb-4">AI Quiz Drafts</h2>
+        {quizzes.length === 0 ? (
+          <p className="text-white/50 text-sm">No quiz generated yet.</p>
+        ) : (
+          <div className="space-y-3">
+            {quizzes.map((quiz, idx) => (
+              <div key={quiz.id} className="rounded-xl border border-white/10 bg-white/[0.03] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-medium text-white">
+                    {idx + 1}. {quiz.question}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleQuizStatus(quiz.id, quiz.status)}
+                    disabled={aiStatus !== "completed"}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                      quiz.status === "published"
+                        ? "bg-emerald-600/30 text-emerald-300 hover:bg-emerald-600/40"
+                        : "bg-violet-600/30 text-violet-300 hover:bg-violet-600/40"
+                    } disabled:opacity-50 disabled:cursor-not-allowed`}
+                  >
+                    {quiz.status === "published" ? "Published (click to draft)" : "Draft (click to publish)"}
+                  </button>
+                </div>
+              </div>
+            ))}
+            {aiStatus !== "completed" && (
+              <p className="text-xs text-amber-300">
+                Publishing is disabled until AI processing is completed.
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-sm p-5">

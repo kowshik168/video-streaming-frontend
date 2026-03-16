@@ -16,7 +16,17 @@ import {
   X,
   Loader2,
 } from "lucide-react";
-import { fetchTopics, fetchVideosByTopic, updateTopic, deleteTopic, updateVideo, deleteVideo, type Topic as ApiTopic, type VideoFromApi } from "@/lib/api";
+import {
+  fetchTopics,
+  fetchVideosByTopic,
+  fetchAiProcessingStatus,
+  updateTopic,
+  deleteTopic,
+  updateVideo,
+  deleteVideo,
+  type Topic as ApiTopic,
+  type VideoFromApi,
+} from "@/lib/api";
 
 type Video = {
   id: string;
@@ -24,6 +34,7 @@ type Video = {
   uploader: string;
   time: string;
   thumbnail: string;
+  aiStatus: "queued" | "processing" | "completed" | "failed" | "not_started";
 };
 
 type Topic = {
@@ -52,6 +63,7 @@ function mapApiVideoToVideo(v: VideoFromApi): Video {
     uploader: "Admin",
     time: formatTime(v.created_at),
     thumbnail: "", // backend has no thumbnail; placeholder handled in UI
+    aiStatus: "not_started",
   };
 }
 
@@ -99,7 +111,20 @@ export default function AdminTopicsPage() {
     }
     setVideosLoading(true);
     fetchVideosByTopic(selectedTopic.id)
-      .then((data) => setTopicVideos(data.map(mapApiVideoToVideo)))
+      .then(async (data) => {
+        const base = data.map(mapApiVideoToVideo);
+        const withStatus = await Promise.all(
+          base.map(async (video) => {
+            try {
+              const status = await fetchAiProcessingStatus(video.id);
+              return { ...video, aiStatus: status.status };
+            } catch {
+              return video;
+            }
+          }),
+        );
+        setTopicVideos(withStatus);
+      })
       .catch(() => setTopicVideos([]))
       .finally(() => setVideosLoading(false));
   }, [selectedTopic?.id]);
@@ -342,6 +367,19 @@ export default function AdminTopicsPage() {
                         <p className="text-white/50 text-sm mt-1 flex items-center gap-1.5">
                           <User className="w-3.5 h-3.5 flex-shrink-0" />
                           {video.uploader} · {video.time}
+                        </p>
+                        <p className="mt-2">
+                          <span
+                            className={`text-xs px-2 py-1 rounded-full border ${
+                              video.aiStatus === "completed"
+                                ? "text-emerald-300 border-emerald-500/40 bg-emerald-500/10"
+                                : video.aiStatus === "failed"
+                                  ? "text-red-300 border-red-500/40 bg-red-500/10"
+                                  : "text-amber-300 border-amber-500/40 bg-amber-500/10"
+                            }`}
+                          >
+                            AI: {video.aiStatus}
+                          </span>
                         </p>
                       </div>
                     </Link>

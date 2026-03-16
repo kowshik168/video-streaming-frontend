@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   SendHorizonal,
@@ -18,9 +19,17 @@ import {
   addComment as addCommentApi,
   setVideoReaction,
   removeVideoReaction,
+  fetchLectureTranscript,
+  fetchLectureChapters,
+  fetchLectureQuizzes,
+  fetchAiProcessingStatus,
+  submitLectureQuiz,
   type VideoFromApi,
   type Topic,
   type CommentFromApi,
+  type LectureTranscript,
+  type LectureChapter,
+  type LectureQuiz,
 } from "@/lib/api";
 
 function formatCommentTime(iso: string): string {
@@ -46,6 +55,7 @@ export default function VideoPlayerPage({
 }: {
   params: Promise<{ id: string }> | { id: string };
 }) {
+  const searchParams = useSearchParams();
   const [id, setId] = useState<string | null>(null);
   const [video, setVideo] = useState<VideoFromApi | null>(null);
   const [topicName, setTopicName] = useState<string>("");
@@ -60,6 +70,17 @@ export default function VideoPlayerPage({
   const [likeCount, setLikeCount] = useState(0);
   const [dislikeCount, setDislikeCount] = useState(0);
   const [userReaction, setUserReaction] = useState<"like" | "dislike" | null>(null);
+  const [transcript, setTranscript] = useState<LectureTranscript | null>(null);
+  const [chapters, setChapters] = useState<LectureChapter[]>([]);
+  const [quiz, setQuiz] = useState<LectureQuiz[]>([]);
+  const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
+  const [quizResult, setQuizResult] = useState<{
+    total: number;
+    correct: number;
+    score_percent: number;
+  } | null>(null);
+  const [quizSubmitting, setQuizSubmitting] = useState(false);
+  const [aiStatus, setAiStatus] = useState<"queued" | "processing" | "completed" | "failed" | "not_started">("not_started");
 
   useEffect(() => {
     let cancelled = false;
@@ -96,6 +117,16 @@ export default function VideoPlayerPage({
         if (!cancelled) setLoading(false);
       });
     return () => { cancelled = true; };
+  }, [id]);
+
+  useEffect(() => {
+    if (!id) return;
+    fetchAiProcessingStatus(id)
+      .then((res) => setAiStatus(res.status))
+      .catch(() => setAiStatus("not_started"));
+    fetchLectureTranscript(id).then(setTranscript).catch(() => setTranscript(null));
+    fetchLectureChapters(id).then(setChapters).catch(() => setChapters([]));
+    fetchLectureQuizzes(id, { publishedOnly: true }).then(setQuiz).catch(() => setQuiz([]));
   }, [id]);
 
   useEffect(() => {
@@ -205,6 +236,42 @@ export default function VideoPlayerPage({
   // Playback uses MinIO: backend returns presigned URL in video.url (object name is in video.video_path)
   const streamUrl = video.url ?? getVideoStreamUrl(video.video_path);
 
+  const formatTimestamp = (seconds: number): string => {
+    const safe = Math.max(0, Math.floor(seconds));
+    const mins = Math.floor(safe / 60);
+    const secs = safe % 60;
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+  };
+
+  const handleSeekTo = (seconds: number) => {
+    const element = document.querySelector("video");
+    if (!element) return;
+    element.currentTime = Math.max(0, seconds);
+    element.play().catch(() => undefined);
+  };
+
+  const handleSubmitQuiz = async () => {
+    if (!id || quiz.length === 0) return;
+    setQuizSubmitting(true);
+    try {
+      const answers = quiz
+        .filter((q) => quizAnswers[q.id] != null)
+        .map((q) => ({ quiz_id: q.id, selected_option_index: quizAnswers[q.id] }));
+      const result = await submitLectureQuiz(id, answers);
+      setQuizResult({
+        total: result.total,
+        correct: result.correct,
+        score_percent: result.score_percent,
+      });
+    } catch {
+      setQuizResult(null);
+    } finally {
+      setQuizSubmitting(false);
+    }
+  };
+
+  const initialSeek = Number(searchParams.get("t") ?? "0");
+
   return (
     <div className="flex flex-col gap-6">
       <Link
@@ -219,6 +286,11 @@ export default function VideoPlayerPage({
           <video
             src={streamUrl}
             controls
+            onLoadedMetadata={(e) => {
+              if (initialSeek > 0) {
+                e.currentTarget.currentTime = initialSeek;
+              }
+            }}
             className="w-full aspect-video bg-black"
           />
         ) : (
@@ -260,7 +332,115 @@ export default function VideoPlayerPage({
               {video.description}
             </p>
           )}
+          <p className="mt-3 text-xs">
+            <span
+              className={`px-2 py-1 rounded-full border ${
+                aiStatus === "completed"
+                  ? "text-emerald-300 border-emerald-500/40 bg-emerald-500/10"
+                  : aiStatus === "failed"
+                    ? "text-red-300 border-red-500/40 bg-red-500/10"
+                    : "text-amber-300 border-amber-500/40 bg-amber-500/10"
+              }`}
+            >
+              AI processing: {aiStatus}
+            </span>
+          </p>
         </div>
+      </div>
+
+      <div className="rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-sm p-5">
+        <h2 className="text-lg font-semibold text-white mb-4">Chapters</h2>
+        {chapters.length === 0 ? (
+          <p className="text-white/50 text-sm">Chapters will appear after transcription is completed.</p>
+        ) : (
+          <div className="space-y-2">
+            {chapters.map((chapter) => (
+              <button
+                key={chapter.id}
+                type="button"
+                onClick={() => handleSeekTo(chapter.start_seconds)}
+                className="w-full text-left rounded-xl border border-white/10 bg-white/[0.03] hover:bg-white/[0.06] p-3 transition-colors"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-sm font-medium text-white">{chapter.title}</p>
+                  <span className="text-xs text-violet-300">{formatTimestamp(chapter.start_seconds)}</span>
+                </div>
+                <p className="text-sm text-white/65 mt-1">{chapter.summary}</p>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-sm p-5">
+        <h2 className="text-lg font-semibold text-white mb-4">Transcript</h2>
+        {!transcript || transcript.segments.length === 0 ? (
+          <p className="text-white/50 text-sm">Transcript is being generated.</p>
+        ) : (
+          <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+            {transcript.segments.map((segment) => (
+              <button
+                key={segment.id}
+                type="button"
+                onClick={() => handleSeekTo(segment.start_seconds)}
+                className="w-full text-left rounded-lg px-3 py-2 hover:bg-white/[0.06] transition-colors"
+              >
+                <span className="text-xs text-violet-300 mr-2">{formatTimestamp(segment.start_seconds)}</span>
+                <span className="text-sm text-white/75">{segment.content}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-sm p-5">
+        <h2 className="text-lg font-semibold text-white mb-4">Quick Quiz</h2>
+        {quiz.length === 0 ? (
+          <p className="text-white/50 text-sm">Quiz is not published yet.</p>
+        ) : aiStatus !== "completed" ? (
+          <p className="text-white/50 text-sm">
+            Quiz is locked until processing is completed. Current status: {aiStatus}.
+          </p>
+        ) : (
+          <div className="space-y-5">
+            {quiz.map((q, idx) => (
+              <div key={q.id} className="rounded-xl border border-white/10 p-3">
+                <p className="text-sm font-medium text-white">
+                  {idx + 1}. {q.question}
+                </p>
+                <div className="mt-2 space-y-2">
+                  {q.options.map((opt, optIdx) => (
+                    <label
+                      key={`${q.id}-${optIdx}`}
+                      className="flex items-center gap-2 text-sm text-white/80 cursor-pointer"
+                    >
+                      <input
+                        type="radio"
+                        name={`quiz-${q.id}`}
+                        checked={quizAnswers[q.id] === optIdx}
+                        onChange={() => setQuizAnswers((prev) => ({ ...prev, [q.id]: optIdx }))}
+                      />
+                      {opt}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={handleSubmitQuiz}
+              disabled={quizSubmitting || aiStatus !== "completed"}
+              className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium disabled:opacity-50"
+            >
+              {quizSubmitting ? "Submitting..." : "Submit Quiz"}
+            </button>
+            {quizResult && (
+              <p className="text-sm text-emerald-300">
+                Score: {quizResult.correct}/{quizResult.total} ({quizResult.score_percent}%)
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-sm p-5">

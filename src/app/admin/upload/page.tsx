@@ -13,6 +13,8 @@ function formatFileSize(bytes: number): string {
 }
 
 export default function UploadVideoPage() {
+  const WHISPER_LIMIT_MB = 25;
+  const ESTIMATED_AUDIO_KBPS = 64;
   const [isDragging, setIsDragging] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [title, setTitle] = useState("");
@@ -29,8 +31,16 @@ export default function UploadVideoPage() {
   const [showAddTopicForm, setShowAddTopicForm] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [mediaDurationSec, setMediaDurationSec] = useState<number | null>(null);
+  const [isReadingMetadata, setIsReadingMetadata] = useState(false);
 
   const selectedTopicObj = topics.find((t) => t.id === topic);
+  const fileSizeMb = file ? file.size / (1024 * 1024) : 0;
+  const exceedsWhisperLimit = fileSizeMb > WHISPER_LIMIT_MB;
+  const estimatedAudioMb =
+    mediaDurationSec == null
+      ? null
+      : (mediaDurationSec * ESTIMATED_AUDIO_KBPS * 1000) / 8 / (1024 * 1024);
 
   useEffect(() => {
     fetchTopics()
@@ -44,6 +54,35 @@ export default function UploadVideoPage() {
       })
       .finally(() => setTopicsLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (!file) {
+      setMediaDurationSec(null);
+      setIsReadingMetadata(false);
+      return;
+    }
+
+    setIsReadingMetadata(true);
+    const previewUrl = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    video.preload = "metadata";
+    video.src = previewUrl;
+    video.onloadedmetadata = () => {
+      const duration = Number.isFinite(video.duration) ? video.duration : null;
+      setMediaDurationSec(duration);
+      setIsReadingMetadata(false);
+      URL.revokeObjectURL(previewUrl);
+    };
+    video.onerror = () => {
+      setMediaDurationSec(null);
+      setIsReadingMetadata(false);
+      URL.revokeObjectURL(previewUrl);
+    };
+
+    return () => {
+      URL.revokeObjectURL(previewUrl);
+    };
+  }, [file]);
 
   const handleFileDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -134,7 +173,7 @@ export default function UploadVideoPage() {
           >
             <div className="flex items-center gap-3">
               <CheckCircle2 className="w-5 h-5 text-emerald-400 flex-shrink-0" />
-              <span className="font-medium">Video uploaded successfully!</span>
+              <span className="font-medium">Video uploaded successfully! AI processing started.</span>
             </div>
             <button
               type="button"
@@ -220,6 +259,26 @@ export default function UploadVideoPage() {
                       <p className="text-white font-medium truncate">{file.name}</p>
                       <p className="text-white/50 text-xs mt-0.5">
                         {formatFileSize(file.size)}
+                      </p>
+                      <p className="text-white/50 text-xs mt-1">
+                        Duration:{" "}
+                        {isReadingMetadata
+                          ? "Reading..."
+                          : mediaDurationSec == null
+                            ? "Unavailable"
+                            : `${Math.floor(mediaDurationSec / 60)}m ${Math.round(mediaDurationSec % 60)}s`}
+                      </p>
+                      <p className="text-white/50 text-xs mt-1">
+                        Estimated audio size ({ESTIMATED_AUDIO_KBPS} kbps):{" "}
+                        {estimatedAudioMb == null ? "Unavailable" : `${estimatedAudioMb.toFixed(2)} MB`}
+                      </p>
+                      <p
+                        className={`text-xs mt-1 ${
+                          exceedsWhisperLimit ? "text-red-300" : "text-emerald-300"
+                        }`}
+                      >
+                        Whisper request size check: {fileSizeMb.toFixed(2)} MB / {WHISPER_LIMIT_MB} MB{" "}
+                        {exceedsWhisperLimit ? "(exceeds limit)" : "(within limit)"}
                       </p>
                     </div>
                     <button
